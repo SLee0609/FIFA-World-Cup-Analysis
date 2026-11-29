@@ -147,6 +147,7 @@ pairs.panels(df[, c(
   "prev_total_distance_m",
   "recovery_days",
   "minutes_played",
+  "team_possession",
   "normalized_total_distance_m"
 )], gap = 0, pch = ".")
 ```
@@ -264,6 +265,51 @@ df %>%
   )
 ```
 
+```{r}
+# Running Rate vs. Team Possession by Position and Minutes Played
+df %>%
+  ggplot(aes(
+    x = team_possession,
+    y = normalized_total_distance_m,
+    color = binned_minutes_played
+  )) +
+  geom_point(alpha = 0.4) +
+  geom_smooth(method = "lm") +
+  facet_wrap(~position) +
+  labs(
+    title = "Running Rate vs. Team Possession by Position and Minutes Played",
+    x = "Team possession (%)",
+    y = "Running rate (meters per minute)",
+    color = "Minutes played"
+  )
+```
+
+```{r}
+# Within-Player Running Rate vs. Team Possession
+df %>%
+  group_by(player_tournament_id) %>%
+  filter(n() >= 2) %>%
+  mutate(
+    team_possession_dev = team_possession - mean(team_possession),
+    running_rate_dev = normalized_total_distance_m - mean(normalized_total_distance_m)
+  ) %>%
+  ungroup() %>%
+  ggplot(aes(
+    x = team_possession_dev,
+    y = running_rate_dev,
+    color = binned_minutes_played
+  )) +
+  geom_point(alpha = 0.4) +
+  geom_smooth(method = "lm") +
+  facet_wrap(~position) +
+  labs(
+    title = "Within-Player Running Rate vs. Team Possession",
+    x = "Team possession relative to player average (%)",
+    y = "Running rate relative to player average (m/min)",
+    color = "Minutes played"
+  )
+```
+
 ### Pressing Rate
 
 ```{r}
@@ -313,6 +359,7 @@ pairs.panels(df_no_gk[, c(
   "prev_total_distance_m",
   "recovery_days",
   "minutes_played",
+  "team_possession",
   "normalized_pressing_direct"
 )], gap = 0, pch = ".")
 ```
@@ -430,6 +477,51 @@ df_no_gk %>%
   )
 ```
 
+```{r}
+# Pressing Rate vs. Team Possession by Position and Minutes Played
+df_no_gk %>%
+  ggplot(aes(
+    x = team_possession,
+    y = normalized_pressing_direct,
+    color = binned_minutes_played
+  )) +
+  geom_point(alpha = 0.4) +
+  geom_smooth(method = "lm") +
+  facet_wrap(~position) +
+  labs(
+    title = "Pressing Rate vs. Team Possession by Position and Minutes Played",
+    x = "Team possession (%)",
+    y = "Pressing rate (presses per minute)",
+    color = "Minutes played"
+  )
+```
+
+```{r}
+# Within-Player Pressing Rate vs. Team Possession
+df_no_gk %>%
+  group_by(player_tournament_id) %>%
+  filter(n() >= 2) %>%
+  mutate(
+    team_possession_dev = team_possession - mean(team_possession),
+    pressing_rate_dev = normalized_pressing_direct - mean(normalized_pressing_direct)
+  ) %>%
+  ungroup() %>%
+  ggplot(aes(
+    x = team_possession_dev,
+    y = pressing_rate_dev,
+    color = binned_minutes_played
+  )) +
+  geom_point(alpha = 0.4) +
+  geom_smooth(method = "lm") +
+  facet_wrap(~position) +
+  labs(
+    title = "Within-Player Pressing Rate vs. Team Possession",
+    x = "Team possession relative to player average (%)",
+    y = "Pressing rate relative to player average (presses/min)",
+    color = "Minutes played"
+  )
+```
+
 ## 3. Modeling
 
 ### Running Rate
@@ -473,34 +565,49 @@ summary(fit3)
 ```
 
 ```{r}
-# Add random_effect(team_tournament_id)
-fit4 <- lmer(normalized_total_distance_m ~
-               recovery_days +
-               position +
-               prev_total_distance_m +
-               ns(minutes_played, df=4) +
-               (1 | team_tournament_id),
-             weights = minutes_played,
-             data = df_filtered)
+# Add team_possession
+fit4 <- lm(normalized_total_distance_m ~
+             recovery_days +
+             position +
+             prev_total_distance_m +
+             team_possession +
+             ns(minutes_played, df=4),
+           weights = minutes_played,
+           data = df_filtered)
 summary(fit4)
 ```
 
 ```{r}
-# Add random_effect(player_tournament_id)
+# Add random_effect(team_tournament_id)
 fit5 <- lmer(normalized_total_distance_m ~
                recovery_days +
                position +
                prev_total_distance_m +
+               team_possession +
                ns(minutes_played, df=4) +
-               (1 | team_tournament_id) +
-               (1 | player_tournament_id),
+               (1 | team_tournament_id),
              weights = minutes_played,
              data = df_filtered)
 summary(fit5)
 ```
 
 ```{r}
-final_running_rate_fit = fit5
+# Add random_effect(player_tournament_id)
+fit6 <- lmer(normalized_total_distance_m ~
+               recovery_days +
+               position +
+               prev_total_distance_m +
+               team_possession +
+               ns(minutes_played, df=4) +
+               (1 | team_tournament_id) +
+               (1 | player_tournament_id),
+             weights = minutes_played,
+             data = df_filtered)
+summary(fit6)
+```
+
+```{r}
+final_running_rate_fit = fit6
 ```
 
 ```{r}
@@ -509,7 +616,8 @@ spline_grid <- expand.grid(
   minutes_played = seq(min(df_filtered$minutes_played), max(df_filtered$minutes_played), by = 1),
   position = sort(unique(df_filtered$position)),
   recovery_days = median(df_filtered$recovery_days),
-  prev_total_distance_m = median(df_filtered$prev_total_distance_m)
+  prev_total_distance_m = median(df_filtered$prev_total_distance_m),
+  team_possession = 50
 )
 spline_grid$fitted <- predict(final_running_rate_fit, newdata = spline_grid, re.form = NA)
 
@@ -526,7 +634,8 @@ df_filtered %>%
     title = "Fitted Running Rate vs. Minutes Played by Position",
     subtitle = paste0(
       "Recovery days = ", spline_grid$recovery_days[1],
-      ", Previous-match distance = ", round(spline_grid$prev_total_distance_m[1]), " m"
+      ", Previous-match distance = ", round(spline_grid$prev_total_distance_m[1]), "m",
+      ", Team possesion = 50%"
     ),
     x = "Minutes played",
     y = "Running rate (meters per minute)",
@@ -665,7 +774,7 @@ team_re_subset %>%
 ```{r, fig.height=6, fig.width=10}
 # Dot and whisker plot of fixed-effect coefficients (95% intervals)
 position_group <- paste0("Position (vs. ", levels(factor(df_filtered$position))[1], ")")
-coef_groups <- c("Intercept", position_group, "Recovery days", "Previous-match distance")
+coef_groups <- c("Intercept", position_group, "Recovery days", "Previous-match distance", "Team possession")
 
 coef_df <- as.data.frame(coef(summary(final_running_rate_fit))) %>%
   tibble::rownames_to_column("term") %>%
@@ -676,12 +785,14 @@ coef_df <- as.data.frame(coef(summary(final_running_rate_fit))) %>%
       term == "(Intercept)" ~ "Intercept",
       grepl("^position", term) ~ position_group,
       term == "recovery_days" ~ "Recovery days",
-      term == "prev_total_distance_m" ~ "Previous-match distance"
+      term == "prev_total_distance_m" ~ "Previous-match distance",
+      term == "team_possession" ~ "Team possession"
     ),
     units = case_when(
-      term == "recovery_days" ~ "meters per minute per day",
-      term == "prev_total_distance_m" ~ "meters per minute per meter",
-      TRUE ~ "meters per minute"
+      term == "recovery_days" ~ "meters/minute per day",
+      term == "prev_total_distance_m" ~ "meters/minute per meter",
+      term == "team_possession" ~ "meters/minute per possession percentage",
+      TRUE ~ "meters/minute"
     ),
     term = sub("^position", "", term)
   )
@@ -760,34 +871,49 @@ summary(pressing_fit3)
 ```
 
 ```{r}
-# Add random_effect(team_tournament_id)
-pressing_fit4 <- lmer(normalized_pressing_direct ~
-                        recovery_days +
-                        position +
-                        prev_total_distance_m +
-                        ns(minutes_played, df=4) +
-                        (1 | team_tournament_id),
-                      weights = minutes_played,
-                      data = df_no_gk_filtered)
+# Add team_possession
+pressing_fit4 <- lm(normalized_pressing_direct ~
+                      recovery_days +
+                      position +
+                      prev_total_distance_m +
+                      team_possession +
+                      ns(minutes_played, df=4),
+                    weights = minutes_played,
+                    data = df_no_gk_filtered)
 summary(pressing_fit4)
 ```
 
 ```{r}
-# Add random_effect(player_tournament_id)
+# Add random_effect(team_tournament_id)
 pressing_fit5 <- lmer(normalized_pressing_direct ~
                         recovery_days +
                         position +
                         prev_total_distance_m +
+                        team_possession +
                         ns(minutes_played, df=4) +
-                        (1 | team_tournament_id) +
-                        (1 | player_tournament_id),
+                        (1 | team_tournament_id),
                       weights = minutes_played,
                       data = df_no_gk_filtered)
 summary(pressing_fit5)
 ```
 
 ```{r}
-final_pressing_rate_fit = pressing_fit5
+# Add random_effect(player_tournament_id)
+pressing_fit6 <- lmer(normalized_pressing_direct ~
+                        recovery_days +
+                        position +
+                        prev_total_distance_m +
+                        team_possession +
+                        ns(minutes_played, df=4) +
+                        (1 | team_tournament_id) +
+                        (1 | player_tournament_id),
+                      weights = minutes_played,
+                      data = df_no_gk_filtered)
+summary(pressing_fit6)
+```
+
+```{r}
+final_pressing_rate_fit = pressing_fit6
 ```
 
 ```{r}
@@ -796,7 +922,8 @@ pressing_spline_grid <- expand.grid(
   minutes_played = seq(min(df_no_gk_filtered$minutes_played), max(df_no_gk_filtered$minutes_played), by = 1),
   position = sort(unique(df_no_gk_filtered$position)),
   recovery_days = median(df_no_gk_filtered$recovery_days),
-  prev_total_distance_m = median(df_no_gk_filtered$prev_total_distance_m)
+  prev_total_distance_m = median(df_no_gk_filtered$prev_total_distance_m),
+  team_possession = 50
 )
 pressing_spline_grid$fitted <- predict(final_pressing_rate_fit, newdata = pressing_spline_grid, re.form = NA)
 
@@ -813,7 +940,8 @@ df_no_gk_filtered %>%
     title = "Fitted Pressing Rate vs. Minutes Played by Position",
     subtitle = paste0(
       "Recovery days = ", pressing_spline_grid$recovery_days[1],
-      ", Previous-match distance = ", round(pressing_spline_grid$prev_total_distance_m[1]), " m"
+      ", Previous-match distance = ", round(pressing_spline_grid$prev_total_distance_m[1]), "m",
+      ", Team possesion = 50%"
     ),
     x = "Minutes played",
     y = "Pressing rate (presses per minute)",
@@ -919,7 +1047,7 @@ pressing_team_re_subset %>%
 ```{r, fig.height=6, fig.width=10}
 # Dot and whisker plot of fixed-effect coefficients (95% intervals)
 pressing_position_group <- paste0("Position (vs. ", levels(df_no_gk_filtered$position)[1], ")")
-pressing_coef_groups <- c("Intercept", pressing_position_group, "Recovery days", "Previous-match distance")
+pressing_coef_groups <- c("Intercept", pressing_position_group, "Recovery days", "Previous-match distance", "Team possession")
 
 pressing_coef_df <- as.data.frame(coef(summary(final_pressing_rate_fit))) %>%
   tibble::rownames_to_column("term") %>%
@@ -930,12 +1058,14 @@ pressing_coef_df <- as.data.frame(coef(summary(final_pressing_rate_fit))) %>%
       term == "(Intercept)" ~ "Intercept",
       grepl("^position", term) ~ pressing_position_group,
       term == "recovery_days" ~ "Recovery days",
-      term == "prev_total_distance_m" ~ "Previous-match distance"
+      term == "prev_total_distance_m" ~ "Previous-match distance",
+      term == "team_possession" ~ "Team possession"
     ),
     units = case_when(
-      term == "recovery_days" ~ "presses per minute per day",
-      term == "prev_total_distance_m" ~ "presses per minute per meter",
-      TRUE ~ "presses per minute"
+      term == "recovery_days" ~ "presses/minute per day",
+      term == "prev_total_distance_m" ~ "presses/minute per meter",
+      term == "team_possession" ~ "presses/minute per possession percentage",
+      TRUE ~ "presses/minute"
     ),
     term = sub("^position", "", term)
   )
@@ -974,8 +1104,5 @@ cowplot::plot_grid(
 
 # Also try categorical recovery days predictor (start with 3, 4, 5, 6, 7, 8, 9, 10, 11, 12+, then group more higher terms together)
 # Be intentional about picking default value for factor variables
-
-# Later TODO: predict expected goals with team-level average recovery days, prior match distance covered, etc weighted by minutes played
-
 table(df$recovery_days)
 ```
