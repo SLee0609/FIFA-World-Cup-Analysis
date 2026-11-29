@@ -46,6 +46,14 @@ Each row is one player's appearance in one match. A player is included only if t
 | `team_goals` | int | Goals scored by `team`. Penalty shootouts are not included. |
 | `opponent_goals` | int | Goals scored by `opponent`. |
 
+### Team possession (Key Statistics page)
+
+| Column | Type | Description |
+|---|---|---|
+| `team_possession` | float | Percentage of the match in which `team` had possession (e.g. `42.1`). |
+| `opponent_possession` | float | Percentage of the match in which `opponent` had possession. |
+| `in_contest_possession` | float | Percentage of the match in which the ball was in contest, with neither team in possession. The value is the same for both teams in a match. |
+
 ### Player and playing time (lineup page)
 
 | Column | Type | Description |

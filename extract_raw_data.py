@@ -29,6 +29,8 @@ Notes:
   icons, and end a player's minutes_played at "sent_off_minute".
 - FIFA's definitions of "High Speed Runs" and "Sprints" differ across some
   report editions, so the source definitions are stored alongside the values.
+- Possession percentages (team, opponent, in contest) are read from the
+  possession bar on the "Match Summary - Key Statistics" page.
 """
 
 from __future__ import annotations
@@ -78,6 +80,9 @@ OUTPUT_COLUMNS = [
     "opponent",
     "team_goals",
     "opponent_goals",
+    "team_possession",
+    "opponent_possession",
+    "in_contest_possession",
     "team_tournament_id",
     "player_name",
     "player_tournament_id",
@@ -255,6 +260,57 @@ def parse_cover(doc: fitz.Document) -> dict:
         "team2": team2,
         "score1": score1,
         "score2": score2,
+    }
+
+
+def parse_possession(doc: fitz.Document) -> dict:
+    """
+    Parse the possession split from the "Match Summary - Key Statistics" page.
+
+    The page shows a stacked bar beneath the "Possession" heading, labelled
+    with three percentages: team1 (left), in contest (middle), and team2
+    (right). Label positions shift with the bar segments' widths, so values
+    are ordered by x-position rather than read from fixed x-ranges.
+    """
+    page = next(
+        (
+            p
+            for p in doc
+            if p.get_text("text").lstrip().startswith(
+                "Match Summary - Key Statistics"
+            )
+        ),
+        None,
+    )
+
+    if page is None:
+        raise ValueError("Could not find key statistics page.")
+
+    words = page.get_text("words")
+    heading = next((w for w in words if w[4] == "Possession"), None)
+
+    if heading is None:
+        raise ValueError("Could not find possession heading.")
+
+    heading_y = (heading[1] + heading[3]) / 2
+    labels = sorted(
+        (
+            w
+            for w in words
+            if re.fullmatch(r"\d+(?:\.\d+)?%", w[4])
+            and 0 < (w[1] + w[3]) / 2 - heading_y < 30
+        ),
+        key=lambda w: w[0],
+    )
+    values = [float(w[4][:-1]) for w in labels]
+
+    if len(values) != 3 or abs(sum(values) - 100) > 1.0:
+        raise ValueError(f"Unexpected possession values: {values}.")
+
+    return {
+        "possession1": values[0],
+        "in_contest_possession": values[1],
+        "possession2": values[2],
     }
 
 
@@ -947,6 +1003,7 @@ def parse_pdf(path: Path) -> list[dict]:
 
     metadata = parse_cover(doc)
     duration = detect_match_duration(doc)
+    possession = parse_possession(doc)
 
     left_players = parse_lineup_side(doc[1], "left", duration)
     right_players = parse_lineup_side(doc[1], "right", duration)
@@ -1016,9 +1073,13 @@ def parse_pdf(path: Path) -> list[dict]:
         if team == metadata["team1"]:
             team_goals = metadata["score1"]
             opponent_goals = metadata["score2"]
+            team_possession = possession["possession1"]
+            opponent_possession = possession["possession2"]
         else:
             team_goals = metadata["score2"]
             opponent_goals = metadata["score1"]
+            team_possession = possession["possession2"]
+            opponent_possession = possession["possession1"]
 
         lineup_by_shirt = lineup.get(team, {})
 
@@ -1075,6 +1136,9 @@ def parse_pdf(path: Path) -> list[dict]:
                 "opponent": opponent,
                 "team_goals": team_goals,
                 "opponent_goals": opponent_goals,
+                "team_possession": team_possession,
+                "opponent_possession": opponent_possession,
+                "in_contest_possession": possession["in_contest_possession"],
                 "team_tournament_id": (
                     f"{metadata['tournament_year']}_{normalize_id(team)}"
                 ),
