@@ -1085,12 +1085,13 @@ summary(sprint_fit3)
 ```
 
 ```{r}
-# Add team_possession
+# Add team_possession + position * team_possession
 sprint_fit4 <- lm(normalized_sprint_distance_m ~
                     recovery_days +
                     position +
                     prev_total_distance_m +
                     team_possession +
+                    position * team_possession +
                     ns(minutes_played, df=4),
                   weights = minutes_played,
                   data = df_no_gk_filtered)
@@ -1104,6 +1105,7 @@ sprint_fit5 <- lmer(normalized_sprint_distance_m ~
                       position +
                       prev_total_distance_m +
                       team_possession +
+                      position * team_possession +
                       ns(minutes_played, df=4) +
                       (1 | team_tournament_id),
                     weights = minutes_played,
@@ -1118,6 +1120,7 @@ sprint_fit6 <- lmer(normalized_sprint_distance_m ~
                       position +
                       prev_total_distance_m +
                       team_possession +
+                      position * team_possession +
                       ns(minutes_played, df=4) +
                       (1 | team_tournament_id) +
                       (1 | player_tournament_id),
@@ -1258,33 +1261,91 @@ sprint_team_re_subset %>%
   theme(legend.position = "none", plot.title.position = "plot")
 ```
 
-```{r, fig.height=6, fig.width=10}
+```{r}
+# Plot fitted sprint rate vs. team possession by position (position * team_possession interaction) by fixing minutes played, recovery days, and previous-match distance to median values and random effects set to 0
+sprint_possession_grid <- expand.grid(
+  team_possession = seq(min(df_no_gk_filtered$team_possession), max(df_no_gk_filtered$team_possession), by = 1),
+  position = sort(unique(df_no_gk_filtered$position)),
+  minutes_played = median(df_no_gk_filtered$minutes_played),
+  recovery_days = median(df_no_gk_filtered$recovery_days),
+  prev_total_distance_m = median(df_no_gk_filtered$prev_total_distance_m)
+)
+sprint_possession_grid$fitted <- predict(final_sprint_rate_fit, newdata = sprint_possession_grid, re.form = NA)
+
+# Overlay fitted lines on the observed data
+df_no_gk_filtered %>%
+  ggplot(aes(
+    x = team_possession,
+    y = normalized_sprint_distance_m,
+    color = position
+  )) +
+  geom_point(alpha = 0.4) +
+  geom_line(data = sprint_possession_grid, aes(y = fitted), linewidth = 1) +
+  labs(
+    title = "Fitted Sprint Rate vs. Team Possession by Position",
+    subtitle = paste0(
+      "Minutes played = ", sprint_possession_grid$minutes_played[1],
+      ", Recovery days = ", sprint_possession_grid$recovery_days[1],
+      ", Previous-match distance = ", round(sprint_possession_grid$prev_total_distance_m[1]), "m"
+    ),
+    x = "Team possession (%)",
+    y = "Sprint rate (meters per minute)",
+    color = "Position"
+  )
+```
+
+```{r}
+# Team possession slope for each position (reference slope + interaction term), with 95% intervals
+sprint_possession_slopes <- lapply(levels(df_no_gk_filtered$position), function(p) {
+  terms <- "team_possession"
+  if (p != levels(df_no_gk_filtered$position)[1]) terms <- c(terms, paste0("position", p, ":team_possession"))
+  w <- setNames(rep(1, length(terms)), terms)
+  b <- fixef(final_sprint_rate_fit)[terms]
+  V <- as.matrix(vcov(final_sprint_rate_fit))[terms, terms, drop = FALSE]
+  data.frame(position = p, slope = sum(w * b), se = sqrt(drop(t(w) %*% V %*% w)))
+}) %>%
+  bind_rows() %>%
+  mutate(lower = slope - 1.96 * se, upper = slope + 1.96 * se)
+sprint_possession_slopes
+```
+
+```{r, fig.height=8, fig.width=10}
 # Dot and whisker plot of fixed-effect coefficients (95% intervals)
-sprint_position_group <- paste0("Position (vs. ", levels(df_no_gk_filtered$position)[1], ")")
-sprint_coef_groups <- c("Intercept", sprint_position_group, "Recovery days", "Previous-match distance", "Team possession")
+# Team possession and position * team_possession coefficients are replaced by the per-position possession slopes
+sprint_position_group <- paste0("Position (vs. ", levels(df_no_gk_filtered$position)[1], ", at 0% possession)")
+sprint_slope_group <- "Team possession slope by position"
+sprint_coef_groups <- c("Intercept", sprint_position_group, "Recovery days", "Previous-match distance", sprint_slope_group)
 
 sprint_coef_df <- as.data.frame(coef(summary(final_sprint_rate_fit))) %>%
   tibble::rownames_to_column("term") %>%
   rename(estimate = Estimate, se = `Std. Error`) %>%
-  filter(!grepl("^ns\\(minutes_played", term)) %>%
+  filter(!grepl("^ns\\(minutes_played", term), !grepl("team_possession", term)) %>%
   mutate(
     group = case_when(
       term == "(Intercept)" ~ "Intercept",
       grepl("^position", term) ~ sprint_position_group,
       term == "recovery_days" ~ "Recovery days",
-      term == "prev_total_distance_m" ~ "Previous-match distance",
-      term == "team_possession" ~ "Team possession"
+      term == "prev_total_distance_m" ~ "Previous-match distance"
     ),
     units = case_when(
       term == "recovery_days" ~ "meters/minute per day",
       term == "prev_total_distance_m" ~ "meters/minute per meter",
-      term == "team_possession" ~ "meters/minute per possession percentage",
       TRUE ~ "meters/minute"
     ),
     term = sub("^position", "", term)
+  ) %>%
+  bind_rows(
+    sprint_possession_slopes %>%
+      transmute(
+        term = position,
+        estimate = slope,
+        se,
+        group = sprint_slope_group,
+        units = "meters/minute per possession percentage"
+      )
   )
 
-# One panel per coefficient group, each with its own x-axis title; only the position panel keeps y-axis labels
+# One panel per coefficient group, each with its own x-axis title; only the position and slope panels keep y-axis labels
 sprint_coef_plots <- lapply(sprint_coef_groups, function(g) {
   group_df <- sprint_coef_df %>% filter(group == g)
   group_df %>%
@@ -1297,16 +1358,16 @@ sprint_coef_plots <- lapply(sprint_coef_groups, function(g) {
     geom_point() +
     labs(
       title = g,
-      x = paste0("Coefficient estimate (", group_df$units[1], ")"),
+      x = paste0(if (g == sprint_slope_group) "Slope estimate (" else "Coefficient estimate (", group_df$units[1], ")"),
       y = NULL
     ) +
     theme(legend.position = "none", plot.title = element_text(size = 11)) +
-    if (g != sprint_position_group) theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
+    if (!g %in% c(sprint_position_group, sprint_slope_group)) theme(axis.text.y = element_blank(), axis.ticks.y = element_blank())
 })
 
 cowplot::plot_grid(
   cowplot::ggdraw() +
-    cowplot::draw_label("Fixed-Effect Coefficients for Sprint Rate", x = 0.01, hjust = 0, size = 14),
+    cowplot::draw_label("Fixed-Effect Coefficients for Sprint Rate", x = 0.01, y = 0.65, hjust = 0, size = 14),
   cowplot::plot_grid(plotlist = sprint_coef_plots, ncol = 2, align = "hv"),
   ncol = 1,
   rel_heights = c(0.07, 1)
@@ -1585,3 +1646,10 @@ cowplot::plot_grid(
   rel_heights = c(0.07, 1)
 )
 ```
+
+```{r}
+# Add black line for overall trend for exploratory plots
+# Try sizing points with minutes_played in exploratory plots
+# Make the green grey and consider faceting into 3x3 grid (also facet by minutes played bins)
+```
+
