@@ -10,7 +10,7 @@ Analysis of how recovery and prior match workload affect player physical perform
 | `download_2026_match_reports.py` | Downloads the 104 FIFA World Cup 2026 post-match reports into `2026_match_reports/`. |
 | `extract_raw_data.py` | Parses every report PDF into `raw_data.csv`, with one row per player per match. |
 | `raw_data.csv` | The extracted player-match dataset (schema below). |
-| `project.Rmd` / `project.pdf` | Analysis and write-up. |
+| `project.Rmd` / `project.pdf` | Analysis of data. |
 | `Proposal.pdf` | Project proposal. |
 
 ## Reproducing the data
