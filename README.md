@@ -1,4 +1,4 @@
-# FIFA World Cup Player Physical Performance Analysis
+# The Effects of Recovery and Prior Match Workload on Player Physical Performance at the FIFA World Cup
 
 Analysis of how recovery and prior match workload affect player physical performance at the 2022 and 2026 FIFA World Cups. The data comes from FIFA's official post-match summary reports (PDFs from the [FIFA Training Centre](https://www.fifatrainingcentre.com)).
 
